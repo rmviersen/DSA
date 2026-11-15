@@ -77,7 +77,7 @@ export interface RoleRankNeed {
 
 export type Need = RoleRankNeed;
 
-interface LeaguePlayerRow {
+export interface LeaguePlayerRow {
   id: number;
   name: string;
   organization_id: number;
@@ -95,7 +95,7 @@ interface LeaguePlayerRow {
 
 type RatingsFields = { pot_c: number | null; pot_1b: number | null; pot_2b: number | null; pot_3b: number | null; pot_ss: number | null; pot_lf: number | null; pot_cf: number | null; pot_rf: number | null; ifa: number | null; ifr: number | null };
 type ComputedFields = { role: string | null; overall: number | null; batting: number | null; c_rating: number | null; inf_rating: number | null; of_rating: number | null; ph: "H" | "P" | null };
-interface BasePlayer {
+export interface BasePlayer {
   id: number; name: string; organization_id: number;
   injury_is_injured: boolean | null; injury_left: number | null;
 }
@@ -104,7 +104,7 @@ interface BasePlayer {
 // fetchLeagueRoster so the trade-block fetch below can build the exact same
 // LeaguePlayerRow shape for a specific id LIST (not "one org's active
 // roster") without re-deriving the field set a second time.
-async function enrichPlayers(leagueId: number, base: BasePlayer[]): Promise<LeaguePlayerRow[]> {
+export async function enrichPlayers(leagueId: number, base: BasePlayer[]): Promise<LeaguePlayerRow[]> {
   const refreshRunId = await latestRefreshRunId(leagueId);
   const ids = base.map((p) => p.id);
   const ratingsById = new Map<number, RatingsFields>();
@@ -151,7 +151,7 @@ async function enrichPlayers(leagueId: number, base: BasePlayer[]): Promise<Leag
 // is_active OR is_on_dl-and-healed) -- restated here rather than exported,
 // matching this codebase's established "duplicate a small stable rule"
 // convention (see HANDOFF.md).
-async function fetchLeagueRoster(leagueId: number): Promise<LeaguePlayerRow[]> {
+export async function fetchLeagueRoster(leagueId: number): Promise<LeaguePlayerRow[]> {
   const { data: playersRaw, error: playersErr } = await supabase
     .from("players")
     .select("id,first_name,last_name,organization_id,team_id,is_active,is_on_dl,injury_is_injured,injury_left")
@@ -194,7 +194,7 @@ const EXACT_POS_RANGE_MIN: Partial<Record<FieldPosition, number>> = { SS: 65 };
 const EXACT_POS_OFFENSE_WEIGHT = 0.8;
 const EXACT_POS_DEFENSE_WEIGHT = 0.2;
 
-function bestExactPositionScore(rows: LeaguePlayerRow[], orgId: number, pos: FieldPosition, excludeInjured: boolean): { score: number; playerId: number; name: string } | null {
+export function bestExactPositionScore(rows: LeaguePlayerRow[], orgId: number, pos: FieldPosition, excludeInjured: boolean): { score: number; playerId: number; name: string } | null {
   const potKey = FIELD_POS_KEY[pos];
   const familyKey = FIELD_POS_FAMILY_RATING[pos];
   const armMin = EXACT_POS_ARM_MIN[pos];
@@ -261,7 +261,7 @@ function getExactPositionNeeds(rows: LeaguePlayerRow[], orgId: number): RoleRank
 // SP/RP/C/1B/SS/CF/COF/DH -- ROLE_HEALTH_ROWS minus "INF" (replaced by the
 // exact-position sweep above), "P Tot"/"H Tot" (aggregates, not real
 // positions).
-const SINGLE_POSITION_ROWS = ROLE_HEALTH_ROWS.filter((r) => r.label !== "INF" && r.label !== "P Tot" && r.label !== "H Tot");
+export const SINGLE_POSITION_ROWS = ROLE_HEALTH_ROWS.filter((r) => r.label !== "INF" && r.label !== "P Tot" && r.label !== "H Tot");
 const SP_TOP_N = ROLE_HEALTH_ROWS.find((r) => r.label === "SP")!.topN;
 
 // Same RP-borrows-SP-overflow rule as my-roster-query.ts's pickRoleDepth
@@ -270,7 +270,7 @@ const SP_TOP_N = ROLE_HEALTH_ROWS.find((r) => r.label === "SP")!.topN;
 // Restated here (values only, not full candidate identity) since this file
 // needs org-grouped, injury-excludable arrays, not pickRoleDepth's
 // display-oriented shape.
-function roleValuesForOrg(rows: LeaguePlayerRow[], orgId: number, rowLabel: string, rowRoles: string[], excludeInjured: boolean): { value: number; playerId: number; name: string; daysLeft: number | null }[] {
+export function roleValuesForOrg(rows: LeaguePlayerRow[], orgId: number, rowLabel: string, rowRoles: string[], excludeInjured: boolean): { value: number; playerId: number; name: string; daysLeft: number | null }[] {
   const isPitcherRow = PITCHER_ROLES.has(rowRoles[0]);
   const metricOf = (r: LeaguePlayerRow) => (isPitcherRow || rowLabel === "P Tot" ? r.overall : r.batting);
   const pool = rows.filter((r) => r.organization_id === orgId && (!excludeInjured || !r.isLongInjured));
@@ -365,7 +365,7 @@ const smallestOf = (values: number[], n: number): number => {
 // no eligibility gate (every hitter qualifies) so it's a plain top-1 batting
 // comparison; every other role is a real field position, using the same
 // composite bestExactPositionScore already computes for needs detection.
-function currentFloorForNeed(rows: LeaguePlayerRow[], orgId: number, need: RoleRankNeed): number {
+export function currentFloorForNeed(rows: LeaguePlayerRow[], orgId: number, need: RoleRankNeed): number {
   // Pitcher roles (SP/RP) first -- topN FLOOR via ROLE_HEALTH_ROWS, same as
   // needs detection. Checked before the FieldPosition branch below since
   // "SP"/"RP" are never real field positions.
@@ -397,7 +397,7 @@ function currentFloorForNeed(rows: LeaguePlayerRow[], orgId: number, need: RoleR
 // candidate is only evaluated against an SP need, not RP's overflow rule --
 // that rule is about OUR OWN roster's counted depth, not a acquisition
 // target's fit).
-function candidateScoreForNeed(c: LeaguePlayerRow, need: RoleRankNeed): number | null {
+export function candidateScoreForNeed(c: LeaguePlayerRow, need: RoleRankNeed): number | null {
   if (need.role === "SP" || need.role === "RP") {
     if (c.ph !== "P" || c.role !== need.role || c.overall === null) return null;
     return c.overall;
