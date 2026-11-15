@@ -2,6 +2,7 @@ import "dotenv/config";
 import { makeSupabaseClient } from "../lib/supabase-client.js";
 import { getLeagueId, resolveDefaultOrgId } from "../lib/league.js";
 import { getFreeAgents } from "../lib/free-agency-query.js";
+import { latestRefreshRunId } from "../lib/queries.js";
 import { topNAvg, ROLE_HEALTH_ROWS } from "../lib/org-minors-query.js";
 import {
   fetchLeagueRoster, enrichPlayers, roleValuesForOrg, bestExactPositionScore, candidateScoreForNeed, currentFloorForNeed,
@@ -21,6 +22,10 @@ import {
 // if positive. 3B is a single starter slot (the exact-position composite: batting x0.8 + infield rating x0.2, with the real eligibility gates), so a
 // signing adds (his score - OKC's best 3B today). Pitchers are scored on Overall, hitters (COF) on Batting -- exactly as the role-health rows are.
 //
+// DURABILITY (added the same day after Rees: "Porter is not a good option, he is wrecked injury rating and misses too much time"): a Fragile or
+// Wrecked signing is not available all season, and the player he displaced covers the missing time. So his gain is multiplied by AVAILABILITY =
+// 1 - the measured playing-time loss for his type and class (rating_weights' durability_{fragile,wrecked}_loss_{h,sp,rp}, the same constants the
+// prospect Potential discount uses -- active set read from the database, not hardcoded). Wrecked hitter keeps ~18% of his time, Fragile ~81%.
 // Budget = sum of the players' ASKS (their AAV; contract length is not in the export). Priced in $100K units. A free agent with no ask yet cannot
 // be budgeted and is listed separately.
 //
@@ -46,6 +51,7 @@ interface Cand {
   id: number; name: string; age: number | null; role: string | null; score: number; ask: number; units: number;
   fair: number | null; gapPct: number | null; sign: string | null; injuredDays: number | null; war: number | null; ip: number | null; lastTeam: string | null;
   slots: SlotKey[];
+  prone: string | null; avail: number;
 }
 interface Pick { c: Cand; slot: SlotKey; gain: number }
 
@@ -66,7 +72,7 @@ function slotDP(cands: Cand[], baseAsc: number[], jmax: number, weight: number, 
     if (c.units > U) continue;
     for (let j = jmax - 1; j >= 0; j--) {
       if (c.score <= baseAsc[j]) continue;
-      const g = c.score - baseAsc[j];
+      const g = (c.score - baseAsc[j]) * c.avail;
       for (let b = U; b >= c.units; b--) {
         const prev = dp[j][b - c.units];
         if (!prev) continue;
@@ -143,6 +149,27 @@ async function main() {
     injury_is_injured: injById.get(r.player_id)?.injured ?? null, injury_left: injById.get(r.player_id)?.left ?? null,
   })));
   const enrichedById = new Map(enriched.map((e) => [e.id, e]));
+  const runId = await latestRefreshRunId(leagueId);
+  const proneById = new Map<number, string | null>();
+  for (let i = 0; i < ids.length; i += 500) {
+    const { data, error } = await supabase.from("player_ratings_snapshots").select("player_id,prone").eq("refresh_run_id", runId).in("player_id", ids.slice(i, i + 500));
+    if (error) throw error;
+    (data as { player_id: number; prone: string | null }[]).forEach((p) => proneById.set(p.player_id, p.prone));
+  }
+  const { data: wRow, error: wErr } = await supabase.from("rating_weights").select("*").eq("dsa_league_id", leagueId).eq("is_active", true).single();
+  if (wErr || !wRow) throw new Error(`No active rating_weights set: ${wErr?.message}`);
+  const W = wRow as Record<string, number | string | null>;
+  const lossOf = (tier: "fragile" | "wrecked", g: "h" | "sp" | "rp"): number => {
+    const v = W[`durability_${tier}_loss_${g}`];
+    if (v === null || v === undefined) throw new Error(`Active weight set has no durability_${tier}_loss_${g} -- cannot value durability`);
+    return Number(v);
+  };
+  const availabilityOf = (prone: string | null, ph: "H" | "P" | null, role: string | null): number => {
+    const tier = prone === "Wrecked" ? "wrecked" : prone === "Fragile" ? "fragile" : null;
+    if (tier === null) return 1;
+    const g = ph === "H" ? "h" : role === "SP" ? "sp" : "rp";
+    return 1 - lossOf(tier, g);
+  };
   const rowById = new Map(faRows.map((r) => [r.player_id, r]));
 
   // --- OKC baseline per slot ---------------------------------------------------------------------------------------------------------------
@@ -185,6 +212,7 @@ async function main() {
     const mk = (slot: SlotKey, sc: number): Cand => ({
       id: r.player_id, name: e.name, age: r.age, role: e.role, score: sc, ask: r.demandSalary as number, units: Math.max(1, Math.ceil((r.demandSalary as number) / UNIT)),
       fair: r.fairValueAav, gapPct: r.valueGapPct, sign: diffById.get(r.player_id) ?? null, injuredDays, war: r.war, ip: r.ip, lastTeam: r.team_abbr, slots: [slot],
+      prone: proneById.get(r.player_id) ?? null, avail: availabilityOf(proneById.get(r.player_id) ?? null, e.ph, e.role),
     });
     if (slots.includes("RP") || slots.includes("SP")) cands.push(mk(slots[0], score));
     if (slots.includes("COF")) cands.push(mk("COF", e.batting as number));
@@ -213,9 +241,9 @@ async function main() {
   const ourVal = (s: SlotKey) => (s === "3B" ? base["3B"][0] : base[s].reduce((a, b) => a + b, 0) / base[s].length);
   function slotAfter(s: SlotKey, picks: Pick[]) {
     const mine = picks.filter((p) => p.slot === s).sort((a, b) => b.c.score - a.c.score);
-    if (s === "3B") return mine.length ? Math.max(base["3B"][0], mine[0].c.score) : base["3B"][0];
+    if (s === "3B") return mine.length && mine[0].c.score > base["3B"][0] ? base["3B"][0] + mine[0].c.avail * (mine[0].c.score - base["3B"][0]) : base["3B"][0];
     const vals = [...base[s]];
-    mine.forEach((p, j) => { if (p.c.score > vals[j]) vals[j] = p.c.score; });
+    mine.forEach((p, j) => { if (p.c.score > vals[j]) vals[j] = vals[j] + p.c.avail * (p.c.score - vals[j]); });
     return vals.reduce((a, b) => a + b, 0) / vals.length;
   }
 
@@ -231,7 +259,7 @@ async function main() {
     let best: { gain: number; picks: Pick[]; cost: number } = { gain: -Infinity, picks: [], cost: 0 };
     for (const o of threeB) {
       if (priority && o === null && by("3B").some((c) => c.score > base["3B"][0])) continue;
-      const g3 = o ? (o.score - base["3B"][0]) * wOf("3B", priority) : 0;
+      const g3 = o ? (o.score - base["3B"][0]) * o.avail * wOf("3B", priority) : 0;
       if (o && o.score <= base["3B"][0]) continue;
       const cofRows = slotDP(by("COF"), base.COF, jmax.COF, wOf("COF", priority), o ? new Set([o.id]) : undefined);
       const cof = bestOver(cofRows, 0);
@@ -239,7 +267,7 @@ async function main() {
       const left = U - (o ? o.units : 0);
       if (left < 0 || all[left].gain === -Infinity) continue;
       const total = all[left].gain + g3;
-      if (total > best.gain) best = { gain: total, picks: [...all[left].picks, ...(o ? [{ c: o, slot: "3B" as SlotKey, gain: o.score - base["3B"][0] }] : [])], cost: 0 };
+      if (total > best.gain) best = { gain: total, picks: [...all[left].picks, ...(o ? [{ c: o, slot: "3B" as SlotKey, gain: (o.score - base["3B"][0]) * o.avail }] : [])], cost: 0 };
     }
     best.cost = best.picks.reduce((a, p) => a + p.c.ask, 0);
     return best;
@@ -257,7 +285,7 @@ async function main() {
       excluded = new Set(savedEx).add(h.id);
       const rest = solve(true);
       if (rest.gain === -Infinity) return null;
-      const hp: Pick = { c: h, slot: "RP", gain: h.score - savedBase[0] };
+      const hp: Pick = { c: h, slot: "RP", gain: (h.score - savedBase[0]) * h.avail };
       return { gain: rest.gain + hp.gain * wOf("RP", true), picks: [hp, ...rest.picks], cost: rest.cost + h.ask };
     } finally { U = savedU; base.RP = savedBase; jmax.RP = savedJ; excluded = savedEx; }
   }
@@ -271,7 +299,7 @@ async function main() {
     const slots: SlotKey[] = ["RP", "3B", "SP", "COF"];
     const rows = slots.flatMap((s) => p.picks.filter((x) => x.slot === s).sort((a, b) => b.c.score - a.c.score)).map((x) => ({
       slot: x.slot, name: x.c.name, age: x.c.age, role: x.c.role, score: r1(x.c.score), gain: r1(x.gain), ask: x.c.ask, fair: x.c.fair, gapPct: x.c.gapPct === null ? null : Math.round(x.c.gapPct),
-      sign: x.c.sign, war: x.c.war, ip: x.c.ip, lastTeam: x.c.lastTeam,
+      sign: x.c.sign, war: x.c.war, ip: x.c.ip, lastTeam: x.c.lastTeam, prone: x.c.prone, avail: Math.round(x.c.avail * 100) / 100,
     }));
     const impact = slots.map((s) => {
       const before = ourVal(s), after = slotAfter(s, p.picks);
@@ -285,10 +313,10 @@ async function main() {
 
   const tables = (["RP", "3B", "SP", "COF"] as SlotKey[]).map((s) => ({
     slot: s, base: s === "3B" ? r1(base["3B"][0]) : base[s].map(r1),
-    top: by(s).map((c) => ({ ...c, gain: Math.max(0, c.score - (s === "3B" ? base["3B"][0] : base[s][0])) }))
+    top: by(s).map((c) => ({ ...c, gain: Math.max(0, c.score - (s === "3B" ? base["3B"][0] : base[s][0])) * c.avail }))
       .filter((c) => c.score > (s === "3B" ? base["3B"][0] : base[s][0]))
       .sort((a, b) => b.score - a.score).slice(0, 14)
-      .map((c) => ({ name: c.name, age: c.age, role: c.role, score: r1(c.score), gainVsFloor: r1(c.gain), sdGain: Math.round(c.gain * scale(s) * 100) / 100, sdPerM: Math.round((c.gain * scale(s)) / (c.ask / 1_000_000) * 1000) / 1000, ask: c.ask, fair: c.fair === null ? null : Math.round(c.fair), gapPct: c.gapPct === null ? null : Math.round(c.gapPct), sign: c.sign, war: c.war, ip: c.ip, lastTeam: c.lastTeam })),
+      .map((c) => ({ name: c.name, age: c.age, role: c.role, score: r1(c.score), gainVsFloor: r1(c.gain), sdGain: Math.round(c.gain * scale(s) * 100) / 100, sdPerM: Math.round((c.gain * scale(s)) / (c.ask / 1_000_000) * 1000) / 1000, ask: c.ask, fair: c.fair === null ? null : Math.round(c.fair), gapPct: c.gapPct === null ? null : Math.round(c.gapPct), sign: c.sign, war: c.war, ip: c.ip, lastTeam: c.lastTeam, prone: c.prone, avail: Math.round(c.avail * 100) / 100 })),
   }));
   noAsk.sort((a, b) => b.score - a.score);
 
@@ -297,7 +325,7 @@ async function main() {
 
   for (const p of [A, B, ...headlineDescribed.slice(0, 6)]) {
     log(`\n=== Package ${p.title} ===  spend ${fmtM(p.total)} of ${fmtM(BUDGET)} (left ${fmtM(p.remaining)})`);
-    for (const r of p.rows) log(`  ${r.slot.padEnd(3)} ${r.name.padEnd(22)} age ${String(r.age).padEnd(3)} score ${String(r.score).padEnd(5)} +${String(r.gain).padEnd(5)} ask ${fmtM(r.ask).padEnd(8)} fair ${r.fair === null ? "?" : fmtM(r.fair)} gap ${r.gapPct ?? "?"}% sign:${r.sign ?? "?"}`);
+    for (const r of p.rows) log(`  ${r.slot.padEnd(3)} ${r.name.padEnd(22)} age ${String(r.age).padEnd(3)} score ${String(r.score).padEnd(5)} +${String(r.gain).padEnd(5)} ask ${fmtM(r.ask).padEnd(8)} fair ${r.fair === null ? "?" : fmtM(r.fair)} gap ${r.gapPct ?? "?"}% sign:${r.sign ?? "?"} dur:${r.prone ?? "?"} (avail ${r.avail})`);
     for (const i of p.impact) log(`  ${i.slot.padEnd(3)} ${i.before} -> ${i.after}  (+${i.sdGain} SD)   league rank ${i.rankBefore} -> ${i.rankAfter}`);
   }
 }
