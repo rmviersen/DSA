@@ -179,6 +179,14 @@ async function main() {
 
   const isSP = (x: Man) => x.ph === "P" && x.role === "SP";
   const isBat = (x: Man) => x.ph === "H";
+  // --bats=51,60 : only the rental hitters in that Overall band (for pricing another trade chip), then stop.
+  const bats = arg("bats")?.split(",").map(Number);
+  if (bats) {
+    show(`RENTAL hitters, Overall ${bats[0]}-${bats[1]}`, (x) => x.rental && isBat(x) && (x.ovr ?? 0) >= bats[0] && (x.ovr ?? 0) <= bats[1]);
+    console.log(`\n${trades.length} trades examined, latest run ${latest.game_date}.`);
+    return;
+  }
+
   show("A. HOENIE comps: RENTAL starting pitchers, Overall 50-62", (x) => x.rental && isSP(x) && (x.ovr ?? 0) >= 50 && (x.ovr ?? 0) <= 62);
   show("B. RAMIREZ comps: RENTAL hitters, Overall 60+", (x) => x.rental && isBat(x) && (x.ovr ?? 0) >= 60);
   show("C. Wider net: RENTAL hitters 55-60", (x) => x.rental && isBat(x) && (x.ovr ?? 0) >= 55 && (x.ovr ?? 0) < 60);
