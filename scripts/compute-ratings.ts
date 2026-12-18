@@ -142,12 +142,28 @@ async function loadSharedContext(supabase: ReturnType<typeof makeSupabaseClient>
     }
     return [...best.values()];
   }
-  const careerBatRows = await fetchAll<{ player_id: number; year: number; stint: number | null; refresh_run_id: number; ab: number | null }>((from, to) =>
-    supabase.from("player_batting_stats_snapshots").select("player_id,year,stint,refresh_run_id,ab").eq("dsa_league_id", leagueId).eq("level_id", 1).eq("split_id", 1).range(from, to) as never
-  );
-  const careerPitRows = await fetchAll<{ player_id: number; year: number; stint: number | null; refresh_run_id: number; ip: number | null }>((from, to) =>
-    supabase.from("player_pitching_stats_snapshots").select("player_id,year,stint,refresh_run_id,ip").eq("dsa_league_id", leagueId).eq("level_id", 1).eq("split_id", 1).range(from, to) as never
-  );
+  // 2026-12-18 FIX: this used to page through EVERY level-1 stats row of EVERY run (~170k rows) with one unordered .range() loop. Each later
+  // page makes Postgres scan from the start again, and from refresh run 182 (2026-12-15) the last pages exceeded the database statement timeout
+  // (code 57014), so compute-ratings failed and runs 182-185 got NO player_computed rows. Same rows, same dedup (latestPerStint below), same
+  // result -- fetched one refresh run at a time (a small indexed lookup each), ordered by id so pagination is stable.
+  const allRunIds = (await fetchAll<{ id: number }>((from, to) =>
+    supabase.from("refresh_runs").select("id").eq("dsa_league_id", leagueId).order("id").range(from, to) as never
+  )).map((r) => r.id);
+  async function careerRowsByRun<T>(table: "player_batting_stats_snapshots" | "player_pitching_stats_snapshots", cols: string): Promise<T[]> {
+    const out: T[] = [];
+    const CONCURRENCY = 8;
+    for (let i = 0; i < allRunIds.length; i += CONCURRENCY) {
+      const parts = await Promise.all(allRunIds.slice(i, i + CONCURRENCY).map((runId) =>
+        fetchAll<T>((from, to) =>
+          supabase.from(table).select(cols).eq("refresh_run_id", runId).eq("dsa_league_id", leagueId).eq("level_id", 1).eq("split_id", 1).order("id").range(from, to) as never
+        )
+      ));
+      for (const p of parts) out.push(...p);
+    }
+    return out;
+  }
+  const careerBatRows = await careerRowsByRun<{ player_id: number; year: number; stint: number | null; refresh_run_id: number; ab: number | null }>("player_batting_stats_snapshots", "player_id,year,stint,refresh_run_id,ab");
+  const careerPitRows = await careerRowsByRun<{ player_id: number; year: number; stint: number | null; refresh_run_id: number; ip: number | null }>("player_pitching_stats_snapshots", "player_id,year,stint,refresh_run_id,ip");
   const careerAbByPlayer = new Map<number, number>();
   for (const row of latestPerStint(careerBatRows)) {
     careerAbByPlayer.set(row.player_id, (careerAbByPlayer.get(row.player_id) ?? 0) + (row.ab ?? 0));

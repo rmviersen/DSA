@@ -1803,3 +1803,21 @@ Rees: offering SP Garrett Hoenie and 2B David Ramirez, both in the last contract
 ## Free agency refresh: demand import #6 (2026-12-18, Rees)
 
 Ran `npm run import-free-agent-demands` on a fresh export (saved 2026-12-18 17:28; league date 2034-12-02 = refresh run 185, so the tag is right): **import #6, 1,876 players, 342 with a real ask ($750K-$41.9M)**, no unknown IDs or unparsed values. Page pool 2,340 -> **1,876 shown, 464 hidden as already signed**, all 342 asks shown. The market-rate curves are still the run-161 fit (2033-12-02); `npm run compute-market-rates` was NOT run (not asked), so "fair value" / value-gap on the page still use the year-old curves until it is.
+
+## Incident 2026-12-18: compute-ratings timed out for runs 182-185 -- fixed, ratings recovered, curves refit (Rees asked for `compute-market-rates`)
+
+**Symptom:** `npm run compute-market-rates` aborted ("872 of 872 training contracts have no current player_computed row"). Cause was not the script: refresh runs **182-185** (2026-12-15 on) were marked `succeeded` but had **0 `player_computed` rows**; the GitHub refresh workflow had been red on every tick since. `compute-ratings.ts` died with Postgres `57014 canceling statement due to statement timeout` at "Loading career MLB workload". (`verify-ratings` only WARNed: "newest succeeded ratings run is 185 but latest player_computed is 181".)
+
+**Impact while broken:** the site did NOT go empty -- `latestRefreshRunId()` reads the newest run that HAS `player_computed`, so pages served run 181 (game date 2034-11-03), about a month stale. No team ratings, standings-derived ratings, market-contract scan or weight regressions for runs 182-185.
+
+**Cause:** that step downloaded every level-1 batting and pitching stat row of EVERY run (~170k rows) with one unordered `.range()` loop; each later page re-scans from the start, and from run 182 the last pages exceeded the statement timeout. It worked until the table grew a little more.
+
+**Fix (`scripts/compute-ratings.ts`, `careerRowsByRun`):** same rows, same `latestPerStint` dedup, fetched one refresh run at a time (small indexed lookups, `order("id")`, 8 in parallel). Verified: 4,718 hitters / 4,139 pitchers, identical to the SQL result of the old method. A first idea (use only the newest pull of each season) was REJECTED after a SQL check: identical for hitters but different for 484 of 4,139 pitchers.
+
+**Recovery (run from an exact export of the committed fix):** `compute-ratings.ts --run=182,183,184,185` (sanity gate passed; every run complete, 0 extreme Overall, 0 Potential < Overall), `compute-team-ratings.ts` (run 185, 32 rows), `scan-market-contracts.ts` (23 new clean contracts, 895 on file), then **`compute-market-rates` refit on run 185**: hitter ln(AAV) = 12.044 + 0.0717 x Overall (n=305, R2 0.254); SP 11.014 + 0.0853 x (n=172, R2 0.384); RP 9.562 + 0.1060 x (n=212, R2 0.333); role multipliers INF x1.45, RP x1.30, SS x1.28, SP x1.24, CF x1.22, C x1.12, COF x1.04, DH x1.02 (capped), 1B x1.02. The page's fair value / value gap now use these (previous fit was run 161, a year old).
+
+**Not done / open:**
+- The five weight-tuning regressions (`compute-hitting/baserunning/pitching/overall-blend/fielding-defensive-weights.ts`) were skipped for runs 182-185 and NOT run by hand: they can create new weight sets, so they wait for the next normal refresh. `team_computed` is empty for runs 182-184 (only 185 was rebuilt).
+- Existing quirk, unchanged: `latestPerStint` keys on `stint ?? 0`, and for pitchers several rows share stint 0/null, so a traded pitcher's stints collapse into one -- career innings for the player-comp pool are undercounted for ~15-30 pitchers per season (484 pitchers differ from a straight per-run sum). Not fixed (would change rating inputs; needs Rees's call).
+- `compute-market-rates.ts` / `scan-market-contracts.ts` tag against the newest refresh run, not the newest run with ratings, so they fail confusingly when compute-ratings has failed. A guard would be cheap; not added.
+- The working copy of `scripts/compute-ratings.ts` carries ANOTHER session's uncommitted edits (`outs`-based career innings and split totals, 2026-09-18); the committed version still uses `ip`. Only my fetch fix was committed; I ran the recovery from the committed version so no unreviewed change touched the ratings.
