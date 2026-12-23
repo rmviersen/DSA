@@ -59,7 +59,7 @@ type SortKey =
   | "contactStuff" | "powerMovement" | "eyeControl" | "speedStamina"
   | "overall" | "potential" | "ab" | "ip" | "war" | "prospect_potential" | "prospect_rank"
   | "demand" | "fairValue" | "valueGap" | "sign" | "prone" | "drafted"
-  | "workEthic" | "draftValue" | "hypProspectRank" | "pickRound" | "pickOverall";
+  | "workEthic" | "draftValue" | "hypProspectRank" | "pickRound" | "pickOverall" | "rawBatPitch";
 
 // r.ph is "H" for a hitter, "P" for a pitcher (null is not expected in
 // practice but falls back to the hitter side, matching every other
@@ -100,7 +100,7 @@ function downloadDraftListCsv(rows: PlayerRow[], filename: string) {
   URL.revokeObjectURL(url);
 }
 
-export function PlayerTable({ rows, showTeam, showProspectCols, showStatLevel, showValueVsDemand, showSign, showDraftStatus, showPotentialTools, showEligiblePositions, showTradeBlockInfo, showDraftMetrics, hideStatColumns, renderLimit, showExport, exportFilename, showTeamFilter, showNameSearch = true }: { rows: PlayerRow[]; showTeam: boolean; showProspectCols: boolean; showStatLevel?: boolean; showValueVsDemand?: boolean; showSign?: boolean; showDraftStatus?: boolean; showPotentialTools?: boolean; showEligiblePositions?: boolean; showTradeBlockInfo?: boolean; showDraftMetrics?: boolean; hideStatColumns?: boolean; renderLimit?: number; showExport?: boolean; exportFilename?: string; showTeamFilter?: boolean; showNameSearch?: boolean }) {
+export function PlayerTable({ rows, showTeam, showProspectCols, showStatLevel, showValueVsDemand, showSign, showDraftStatus, showPotentialTools, showEligiblePositions, showTradeBlockInfo, showDraftMetrics, hideStatColumns, renderLimit, showExport, exportFilename, showTeamFilter, showNameSearch = true, showRawBatPitch }: { rows: PlayerRow[]; showTeam: boolean; showProspectCols: boolean; showStatLevel?: boolean; showValueVsDemand?: boolean; showSign?: boolean; showDraftStatus?: boolean; showPotentialTools?: boolean; showEligiblePositions?: boolean; showTradeBlockInfo?: boolean; showDraftMetrics?: boolean; hideStatColumns?: boolean; renderLimit?: number; showExport?: boolean; exportFilename?: string; showTeamFilter?: boolean; showNameSearch?: boolean; showRawBatPitch?: boolean }) {
   // Multi-league routing (2026-09-10) -- this table is only ever rendered
   // under a page inside app/[league]/..., so the league slug is always in
   // the URL.
@@ -278,6 +278,7 @@ export function PlayerTable({ rows, showTeam, showProspectCols, showStatLevel, s
         case "speedStamina": av = combined(a, a.speed, a.stm) ?? -1; bv = combined(b, b.speed, b.stm) ?? -1; break;
         case "overall": av = a.overall ?? -1; bv = b.overall ?? -1; break;
         case "potential": av = a.potential ?? -1; bv = b.potential ?? -1; break;
+        case "rawBatPitch": av = a.rawBatPitch ?? -1; bv = b.rawBatPitch ?? -1; break;
         case "ab": av = a.ab ?? -1; bv = b.ab ?? -1; break;
         case "ip": av = a.ip ?? -1; bv = b.ip ?? -1; break;
         case "war": av = a.war ?? -999; bv = b.war ?? -999; break; // WAR can be genuinely negative, unlike the other -1-sentinel columns above
@@ -356,7 +357,7 @@ export function PlayerTable({ rows, showTeam, showProspectCols, showStatLevel, s
   // match" message just wouldn't span the real table width in those
   // cases). Bumped 13->14 on 2026-09-09 for the new always-shown
   // Durability column.
-  const colCount = 14 + (showTeam ? 1 : 0) + (showStatLevel ? 1 : 0) + (showValueVsDemand ? 3 : 0) + (showProspectCols ? 2 : 0) + (showSign ? 1 : 0) + (showDraftStatus ? 3 : 0) + (showEligiblePositions ? 1 : 0) + (showTradeBlockInfo ? 3 : 0) + (showDraftMetrics ? 3 : 0) - (hideStatColumns ? 3 : 0);
+  const colCount = 14 + (showTeam ? 1 : 0) + (showStatLevel ? 1 : 0) + (showValueVsDemand ? 3 : 0) + (showProspectCols ? 2 : 0) + (showSign ? 1 : 0) + (showDraftStatus ? 3 : 0) + (showEligiblePositions ? 1 : 0) + (showTradeBlockInfo ? 3 : 0) + (showDraftMetrics ? 3 : 0) + (showRawBatPitch ? 1 : 0) - (hideStatColumns ? 3 : 0);
 
   return (
     // player-table-page marker (2026-09-04, Rees's ask) -- widens .site-main
@@ -676,6 +677,7 @@ export function PlayerTable({ rows, showTeam, showProspectCols, showStatLevel, s
                   ingredients are there to check if you want to dig in. */}
               {th("Overall", "overall")}
               {th("Potential", "potential")}
+              {showRawBatPitch && th("Raw Bat/Pitch", "rawBatPitch")}
               {showStatLevel && <th style={{ whiteSpace: "normal", lineHeight: 1.2, maxWidth: "4.5rem" }} title="The level this AB/IP/WAR line was earned at -- two players can show the same WAR from very different levels">Level</th>}
               {showSign && th("Sign", "sign")}
               {!hideStatColumns && th("AB", "ab")}
@@ -779,6 +781,9 @@ export function PlayerTable({ rows, showTeam, showProspectCols, showStatLevel, s
                 )}
                 <td style={gradeStyle(r.overall)}>{fmt1(r.overall)}</td>
                 <td style={gradeStyle(r.potential)}>{fmt1(r.potential)}</td>
+                {showRawBatPitch && (
+                  <td style={r.rawBatPitch == null ? undefined : gradeStyle(r.rawBatPitch)}>{r.rawBatPitch == null ? "—" : fmt1(r.rawBatPitch)}</td>
+                )}
                 {showStatLevel && <td>{r.statLevel ?? "—"}</td>}
                 {showSign && (
                   <td style={r.signFlag ? { color: "rgb(34,197,94)", fontWeight: 700 } : undefined} title={r.signFlag === null ? "Not enough data to evaluate (no real stat-based level on file)" : r.signFlag ? "Would improve your organization's system at this role/level" : "Would not improve your organization's system at this role/level"}>

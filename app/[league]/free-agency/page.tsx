@@ -33,7 +33,10 @@ export default async function FreeAgencyPage({ params }: { params: Promise<{ lea
           {missingRatings > 0
             ? ` (${missingRatings} more are between team assignments this refresh and don't have ratings yet)`
             : ""}
-          . &quot;Team&quot; shows each player&apos;s last team, not a current roster (free agents have none). &quot;Level&quot;
+          . &quot;Raw Bat/Pitch&quot; is one tool-grade number on the 20-80 scale: the model&apos;s Batting rating for hitters;
+          for pitchers, Stuff, Movement, PBABIP and Control only, in the model&apos;s own starter or reliever weights, with no
+          stamina, pitch count, bonuses or penalties. It is not on the same scale as Overall (where 50 is MLB average).
+          &quot;Team&quot; shows each player&apos;s last team, not a current roster (free agents have none). &quot;Level&quot;
           shows which level the AB/IP/WAR line was actually earned at — the same WAR number means something very
           different at MLB vs. AAA. &quot;Sign&quot; flags (✓, green) a player who&apos;d improve your organization&apos;s own
           minor-league system: young for his level (vs. the leaguewide age-at-level average, by hitter/pitcher) AND
@@ -56,7 +59,7 @@ export default async function FreeAgencyPage({ params }: { params: Promise<{ lea
           {dataInfo.hitterCurveN ?? "?"} hitter, {dataInfo.spCurveN ?? "?"} starting-pitcher and {dataInfo.rpCurveN ?? "?"} reliever signed contracts (separate curve each; fair values never exceed $50M).{hiddenAsSigned > 0 ? ` ${hiddenAsSigned.toLocaleString()} players the database still lists as free agents are hidden because they are missing from that newer game export (already signed).` : ""}
         </p>
       </header>
-      <PlayerTable rows={rows} showTeam showProspectCols={false} showStatLevel showSign showValueVsDemand renderLimit={100} />
+      <PlayerTable rows={rows} showTeam showProspectCols={false} showStatLevel showSign showValueVsDemand showRawBatPitch renderLimit={100} />
     </>
   );
 }

@@ -7,6 +7,7 @@ import { marketTypeForRole, marketRateAav } from "./market-rate-math";
 import { getRosterFreshness } from "./roster-freshness";
 import { playerTypeForRole } from "./contract-classification";
 import { fetchAll, ROLE_HEALTH_ROWS, topNAvg } from "./org-minors-query";
+import { pitchingShareVsLeft, rawPitchingRating, type PitchingSplitGrades, type PitchingToolWeights } from "./raw-pitching";
 
 // Data layer for /free-agency (2026-09-04, Rees's ask). Kept in its own
 // file, same reasoning as every other page-specific query module this
@@ -429,6 +430,25 @@ export async function getFreeAgents(leagueId: number, myOrgId: number): Promise<
     return worst[0];
   }
 
+  // "Raw Bat/Pitch" (2026-12-23, Rees): one column -- the model's Batting for hitters, the tool-only pitching score for pitchers.
+  const { data: runDateRow, error: runDateErr } = await supabase.from("refresh_runs").select("game_date").eq("id", refreshRunId).single();
+  if (runDateErr) throw runDateErr;
+  const currentYear = Number(((runDateRow as { game_date: string | null }).game_date ?? "").slice(0, 4));
+  const { data: weightRow, error: weightErr } = await supabase.from("rating_weights")
+    .select("sp_stuff,sp_movement,sp_control,rp_stuff,rp_movement,rp_control,pbabip").eq("dsa_league_id", leagueId).eq("is_active", true).single();
+  if (weightErr) throw weightErr;
+  const [shareVsLeft, battingRows, splitRows] = await Promise.all([
+    pitchingShareVsLeft(supabase, leagueId, currentYear),
+    fetchByIdsChunked<{ player_id: number; batting: number | null }>(displayIds, (chunk) =>
+      supabase.from("player_computed").select("player_id,batting").eq("refresh_run_id", refreshRunId).in("player_id", chunk) as never
+    ),
+    fetchByIdsChunked<{ player_id: number } & PitchingSplitGrades>(displayIds, (chunk) =>
+      supabase.from("player_ratings_snapshots").select("player_id,stf_l,stf_r,mov_l,mov_r,pbabip_l,pbabip_r,ctrl_l,ctrl_r").eq("refresh_run_id", refreshRunId).in("player_id", chunk) as never
+    ),
+  ]);
+  const battingById = new Map(battingRows.map((b) => [b.player_id, b.batting]));
+  const splitById = new Map(splitRows.map((g) => [g.player_id, g]));
+
   const rows: PlayerRow[] = rawRows.map((r) => {
     const lastTeamId = lastTeamIdByPlayer.get(r.player_id);
     const team = lastTeamId != null ? teamById.get(lastTeamId) : undefined;
@@ -467,6 +487,9 @@ export async function getFreeAgents(leagueId: number, myOrgId: number): Promise<
       demandSalary,
       fairValueAav: fairValue,
       valueGapPct,
+      rawBatPitch: r.ph === "P"
+        ? (splitById.has(r.player_id) ? rawPitchingRating(splitById.get(r.player_id)!, r.role, weightRow as PitchingToolWeights, shareVsLeft) : null)
+        : (battingById.get(r.player_id) ?? null),
     };
   });
 

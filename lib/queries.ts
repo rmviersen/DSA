@@ -311,6 +311,8 @@ export interface PlayerRow extends RatingsSlice {
   // actually worth; valueGapPct = (fairValueAav - demandSalary) / fairValueAav
   // * 100 -- positive means he's asking for LESS than he's worth (a bargain),
   // negative means he's asking for MORE (an overpay).
+  // "Raw Bat/Pitch" (2026-12-23, /free-agency only): the model's Batting for hitters, lib/raw-pitching.ts for pitchers.
+  rawBatPitch?: number | null;
   demandSalary: number | null;
   fairValueAav: number | null;
   valueGapPct: number | null;

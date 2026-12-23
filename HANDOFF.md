@@ -1821,3 +1821,12 @@ Ran `npm run import-free-agent-demands` on a fresh export (saved 2026-12-18 17:2
 - Existing quirk, unchanged: `latestPerStint` keys on `stint ?? 0`, and for pitchers several rows share stint 0/null, so a traded pitcher's stints collapse into one -- career innings for the player-comp pool are undercounted for ~15-30 pitchers per season (484 pitchers differ from a straight per-run sum). Not fixed (would change rating inputs; needs Rees's call).
 - `compute-market-rates.ts` / `scan-market-contracts.ts` tag against the newest refresh run, not the newest run with ratings, so they fail confusingly when compute-ratings has failed. A guard would be cheap; not added.
 - The working copy of `scripts/compute-ratings.ts` carries ANOTHER session's uncommitted edits (`outs`-based career innings and split totals, 2026-09-18); the committed version still uses `ip`. Only my fetch fix was committed; I ran the recovery from the committed version so no unreviewed change touched the ratings.
+
+## /free-agency: "Raw Bat/Pitch" column (2026-12-23, Rees's ask)
+
+Rees: a batting rating and a "Raw Pitching Rating" (the model's pitching weighting without the stamina and quality-pitch inputs), then: "one column, batting for hitters, pitching for pitchers".
+
+- **Column** (sortable, after Potential): hitters = stored `player_computed.batting`; pitchers = `rawPitchingRating()` in new `lib/raw-pitching.ts` -- Stuff, Movement, PBABIP, Control, split-blended (share of MLB outs vs LHB over the same 3-season window as compute-ratings: 34.4% here vs 34.3% logged by the engine), active weight set's SP or RP weights by the player's Role, divided by their sum. No schema change, nothing stored; computed when the page loads.
+- **Excluded on purpose:** stamina, quality-pitch count, the +5 Stuff bonus for listed starters, the low-Control/low-Stuff penalties, the reliever value discount.
+- **Finding worth knowing:** the active self-tuned weights (#287, 2026-12-20) already have stamina 0, quality-pitch multiplier 0 and PBABIP 0 for starters (RP stamina 0.02), so dropping stamina/quality pitches alone would barely change the model's Pitching. The difference here comes from dropping the bonus/penalties/discount.
+- **Scale:** 20-80 tool grades, NOT the calibrated Overall scale. MLB active average: hitters 48.3, pitchers 47.8. Verified with `getFreeAgents` on real data: 1,746 rows, every hitter and pitcher has a value. The rendered page itself was not loaded (owner login).
