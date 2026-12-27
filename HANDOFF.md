@@ -1830,3 +1830,10 @@ Rees: a batting rating and a "Raw Pitching Rating" (the model's pitching weighti
 - **Excluded on purpose:** stamina, quality-pitch count, the +5 Stuff bonus for listed starters, the low-Control/low-Stuff penalties, the reliever value discount.
 - **Finding worth knowing:** the active self-tuned weights (#287, 2026-12-20) already have stamina 0, quality-pitch multiplier 0 and PBABIP 0 for starters (RP stamina 0.02), so dropping stamina/quality pitches alone would barely change the model's Pitching. The difference here comes from dropping the bonus/penalties/discount.
 - **Scale:** 20-80 tool grades, NOT the calibrated Overall scale. MLB active average: hitters 48.3, pitchers 47.8. Verified with `getFreeAgents` on real data: 1,746 rows, every hitter and pitcher has a value. The rendered page itself was not loaded (owner login).
+
+## Draft board: 2035 draft class imported (2026-12-27, Rees: "I have exported the latest draft id's")
+
+- The new export is named `the_big_league_draft_list_player_info.csv` (NOT the `..._draft_pool_-_draft_pool_...` file the script defaults to -- pass `--file=`). 1,167 undrafted amateurs, ages 17-23, only 121 in common with the Nov-20 pool export. Year inferred as 2035 (league date 2035-03-19, 2031-2034 drafts complete).
+- `scripts/import-draft-pool.ts --year=2035 --file=...` -> `draft_class_imports` id 4, 1,167 members, all with ratings in run 191. `/draft` reads the latest import automatically. No 2034 class was ever imported (the Nov-20 pool export was not loaded).
+- **The 2035 draft was already under way:** `draft_picks` held round 1 picks 1-14 (`draft_year` 0) from run 191's sync (2026-12-26), all 14 in the new class. A fresh pull from this PC was refused (401 -- `STATSPLUS_API_TOKEN` is not in the local secrets file; session cookies are not accepted on `/draftv2/`); opening `/draft` syncs it (on load and every 3 minutes), as does any full refresh.
+- **Reminder:** the StatsPlus API token was noted as expiring around 2027-01-03 (created 2026-10-05). Renew it before then in GitHub secrets AND the Vercel `tbl-dsa` env (then redeploy), or the draft board and the refresh start failing with 401.
